@@ -1,0 +1,9 @@
+pandas~=2.2.3
+geopandas~=1.0.1
+shapely~=2.1.0
+YMLEditor~=0.6.1
+numpy~=2.3.1
+rtree~=1.4.1
+pytest~=8.3.4
+pytest-mock~=3.14.1
+ClassifyOSM~=0.1

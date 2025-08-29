@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "GeoTier"
+description = "Assigns features to hierarchical tiers based on score and spatial separation."
+authors = [{ name = "corb" }]
+readme = "readme.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.9"
+version = "1.0"
+
+dependencies = [
+    "pandas~=2.2.3",
+    "geopandas~=1.0.1",
+    "shapely~=2.1.0",
+    "YMLEditor~=0.6.1",
+    "numpy~=2.3.1",
+    "rtree~=1.4.1",
+    "ClassifyOSM~=0.1",
+]
+
+keywords = ["gis", "geospatial", "cartography", "decluttering", "classification", "ranking"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License", # Example, change to your actual license
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering :: GIS",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+[project.urls]
+Repository = "https://github.com/corb555/GeoTier"
+
+# --- Define Command-Line Scripts (Entry Points) ---
+[project.scripts]
+geotier = "GeoTier.geo_tier:main"
+
+# --- Define Optional Dependencies ---
+# Install with: `pip install .[tuning,viz]`
+[project.optional-dependencies]
+dev = ["pytest", "pytest-mock"]
+
+# ---  Dynamic Versioning ---
+# get the version from  __init__.py file.
+
+# --- package structure.
+[tool.setuptools.package-dir]
+"" = "."
