@@ -34,11 +34,11 @@ jobs:
     steps:
       # Step A: Get the code from your repository
       - name: "Checkout code"
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       # Step B: Set up the specific Python version for this job
       - name: "Set up Python ${{ matrix.python-version }}"
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
           cache: 'pip' # Cache pip dependencies to speed up future runs
