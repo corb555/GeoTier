@@ -1,0 +1,28 @@
+# .github/dependabot.yml
+
+version: 2
+updates:
+
+  # -- Rule 1: Maintain dependencies for GitHub Actions --
+  # This checks for new versions of the actions used in your .github/workflows files.
+  - package-ecosystem: "github-actions"
+    directory: "/"  # Look for workflow files in the root directory
+    schedule:
+      interval: "weekly" # Check for updates once a week
+    # Group updates for GitHub Actions into a single PR for less noise
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  # -- Rule 2: Maintain dependencies for Python packages (pip) --
+  # This checks for new versions of packages in your pyproject.toml.
+  - package-ecosystem: "pip"
+    directory: "/" # Look for pyproject.toml in the root directory
+    schedule:
+      interval: "weekly"
+    # Group updates for pytest and its plugins into a single PR
+    groups:
+      pytest:
+        patterns:
+          - "pytest*"

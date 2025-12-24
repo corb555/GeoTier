@@ -5,48 +5,125 @@ This module provides a flexible GeoTierConfig class that holds validated
 configuration settings, making them accessible via object attributes. The structure
 is defined by a single schema, ensuring there is a single source of truth.
 """
-
+import logging
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import Any
 
 from YMLEditor.yaml_reader import ConfigLoader
 
-# --- Schema: The Single Source of Truth for Configuration Structure ---
-TIER_SCHEMA = {
-    'type': 'dict',
-    'required': True,
-    'schema': {
+# --- Schema for the per-category config (e.g., peaks_tier.yml) ---
+CATEGORY_TIER_SCHEMA = {
+    'type': 'dict', 'required': True, 'schema': {
         'tier_id': {'type': 'integer', 'required': True},
-        'separation': {'type': 'number', 'required': True, 'min': 0},
-        'method': {'type': 'string', 'required': False, "default": 'percentile'},
-        'min_pctl': {'type': 'number', 'min': 0, 'max': 100},
-        'min_score': {'type': 'number'}, # Added for 'score' method
-        'style_weight':{'type': 'string', 'required': False},
+        'minimum': {'type': 'number', 'required': True},
     }
 }
 
-GEOTIER_SCHEMA = {
-    'config_type': {'type': 'string','required': True,'allowed': ["GeoTierConfig"] },
+GEOTIER_CONFIG_SCHEMA = {
+    'config_type': {'type': 'string', 'required': True, 'allowed': ["GeoTierConfig"]},
     'id_column': {'type': 'string', 'required': True},
-    'score_column': {'type': 'string', 'required': True},
-    'output_style_tier_column': {'type': 'string', 'required': True},
-    'output_tier_column': {'type': 'string', 'required': True},
+    'score_column': {'type': 'string', 'required': True}, 'classification': {
+        'type': 'string', 'required': False, 'default': 'percentile',
+        'allowed': ['percentile', 'score']
+    }, 'output_tier_column': {'type': 'string', 'required': True},
+    'output_raw_tier_column': {'type': 'string', 'required': True},
+    'spatial_separation': {'type': 'boolean', 'required': False, 'default': True},
     'default_tier_id': {'type': 'integer', 'required': False, 'default': 0},
     'ignore_scores_below': {'type': 'float', 'required': False, 'default': 0.0},
     'approximate_distance': {'type': 'boolean', 'required': False, 'default': False},
-    'tiers': {'type': 'list', 'required': True, 'schema': TIER_SCHEMA},
+    'density_modifier': {'type': 'float', 'required': False, 'default': 1.0},
+    'tiers': {'type': 'list', 'required': True, 'schema': CATEGORY_TIER_SCHEMA},
 }
+
+# --- Schema for the central separation config (tier_separation.yml) ---
+SEPARATION_TIER_SCHEMA = {
+    'type': 'dict', 'required': True, 'schema': {
+        'tier_id': {'type': 'integer', 'required': True},
+        'separation': {'type': 'number', 'required': True, 'min': 0},
+    }
+}
+
+GEOTIER_SEPARATION_SCHEMA = {
+    'config_type': {'type': 'string', 'required': True, 'allowed': ["GeoTierSeparation"]},
+    'tiers': {'type': 'list', 'required': True, 'schema': SEPARATION_TIER_SCHEMA},
+}
+
+
+def merge_configs(category_config: dict, separation_config: dict) -> dict:
+    """
+    Merges a category-specific config with a central separation config.
+
+    This function is the core of the configuration logic. It builds a final,
+    unified tier list by calculating and injecting the correct separation
+    distance for each tier, including interpolation for intermediate tiers.
+
+    Returns:
+        A new dictionary representing the final, merged configuration.
+    """
+    logger = logging.getLogger("geo_tier")
+    logger.info("   - Merging category and separation configurations...")
+
+    # Build the separation lookup table
+    separation_lookup = {tier['tier_id']: tier['separation'] for tier in separation_config['tiers']}
+    sep_min_tier = min(separation_lookup.keys())
+    sep_max_tier = max(separation_lookup.keys())
+
+    # Validate that all category tiers are within the defined separation bounds
+    for tier in category_config['tiers']:
+        if not (sep_min_tier <= tier['tier_id'] <= sep_max_tier):
+            raise ValueError(
+                f"FATAL ERROR: Tier '{tier['tier_id']}' in category config is outside the "
+                f"range defined in the separation config ({sep_min_tier}-{sep_max_tier})."
+            )
+
+    density_modifier = category_config.get('density_modifier', 1.0)
+    final_tiers = []
+
+    for tier in category_config['tiers']:
+        tier_id = tier['tier_id']
+        base_separation = 0.0
+
+        if tier_id in separation_lookup:
+            base_separation = separation_lookup[tier_id]
+        else:  # Interpolate
+            sorted_sep_tiers = sorted(separation_lookup.keys())
+            lower_tier_id = max(t for t in sorted_sep_tiers if t < tier_id)
+            upper_tier_id = min(t for t in sorted_sep_tiers if t > tier_id)
+
+            lower_sep = separation_lookup[lower_tier_id]
+            upper_sep = separation_lookup[upper_tier_id]
+
+            interval_range = upper_tier_id - lower_tier_id
+            position_in_interval = tier_id - lower_tier_id
+            t = position_in_interval / interval_range
+
+            base_separation = lower_sep * (upper_sep / lower_sep) ** t
+            logger.info(
+                f"     - Interpolated separation for tier {tier_id}: {base_separation:.2f}m"
+                )
+
+        modified_separation = base_separation / density_modifier
+
+        final_tiers.append(
+            {
+                'tier_id': tier_id, 'minimum': tier['minimum'], 'separation': modified_separation
+            }
+        )
+
+    # Create the final, unified config dictionary
+    merged_config_dict = category_config.copy()
+    merged_config_dict['tiers'] = final_tiers
+
+    logger.info("   - ✅ Configurations successfully merged.")
+    return merged_config_dict
+
 
 class GeoTierConfig:
     """A flexible container for validated configuration settings."""
 
-    def __init__(self, config_dict: Dict[str, Any]):
+    def __init__(self, config_dict: dict[str, Any]):
         """
         Initializes the config object with a pre-validated dictionary.
-
-        Args:
-            config_dict (Dict[str, Any]): A dictionary of configuration settings
-                that has already been validated against the schema.
         """
         self._data = config_dict
 
@@ -54,9 +131,6 @@ class GeoTierConfig:
         """
         Enables attribute-style access to the configuration dictionary.
         e.g., `config.score_column` instead of `config['score_column']`.
-
-        Raises:
-            AttributeError: If the key is not found in the configuration.
         """
         if name in self._data:
             return self._data[name]
@@ -70,12 +144,6 @@ class GeoTierConfig:
     def from_yaml(cls, path: Path) -> "GeoTierConfig":
         """
         Loads and validates the configuration from a YAML file.
-
-        Args:
-            path (Path): The path to the YAML config file.
-
-        Returns:
-            A GeoTierConfig instance.
         """
         loader = ConfigLoader(GEOTIER_SCHEMA)
         config_dict = loader.read(path)

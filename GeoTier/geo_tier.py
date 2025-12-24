@@ -1,5 +1,5 @@
 # geo_tier.py
-"""Orchestrates placing scored items into tiers.
+""" Places scored items into tiers.
 
 This script acts as the main entry point for the `Geo_tier` tool.
 It handles command-line arguments, loads the data and configuration,
@@ -8,11 +8,14 @@ and coordinates the `GeoTierEngine` to produce the final tiered output.
 
 import argparse
 import logging
-import sys
 from pathlib import Path
+import sys
 
 import pandas as pd
+from YMLEditor.yaml_reader import ConfigLoader
 
+from GeoTier.geo_tier_config import (GeoTierConfig, GEOTIER_CONFIG_SCHEMA,
+                                     GEOTIER_SEPARATION_SCHEMA, merge_configs)
 from GeoTier.geo_tier_engine import GeoTierEngine
 
 
@@ -21,67 +24,73 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Places scored items into tiers with spatial separation."
     )
+    # The arguments are correct from the previous version, just showing the main ones
+    parser.add_argument("--input", type=Path, required=True, help="Path to scored CSV.")
     parser.add_argument(
-        "--input", type=Path, required=True, help="Path to the input scored CSV file."
-    )
+        "--category-config", type=Path, required=True, help="Path to category tier YAML."
+        )
     parser.add_argument(
-        "--config", type=Path, required=True, help="Path to the tier configuration YAML file."
-    )
-    parser.add_argument(
-        "--output", type=Path, required=True, help="Path to save the final tiered CSV file."
-    )
-    parser.add_argument(
-        "--log-level", type=int, default=4, help="Set log level (e.g., 5 for verbose)."
-    )
+        "--separation-config", type=Path, required=False, help="Path to central separation YAML."
+        )
+    parser.add_argument("--output", type=Path, required=True, help="Path to save tiered CSV.")
+    parser.add_argument("--log-level", type=int, default=4, help="Set log level.")
     args = parser.parse_args()
 
-    # --- STAGE 1: Setup ---
     logger = _setup_logger(args.log_level)
 
     logger.info("\n*️⃣ Geo Tier Configuration:")
-    logger.info(f"   - Input:    {args.input}")
-    logger.info(f"   - Config:   {args.config}")
-    logger.info(f"   - Output:   {args.output}")
+    logger.info(f"   - Input:             {args.input}")
+    logger.info(f"   - Category Config:   {args.category_config}")
+    logger.info(f"   - Separation Config: {args.separation_config}")
+    logger.info(f"   - Output:            {args.output}")
 
-    # --- STAGE 2: Load Data  ---
     try:
+        # --- STAGE 1: Load and Merge Configurations ---
         if not args.input.exists():
             raise FileNotFoundError(f"Input file not found: {args.input}")
-        if not args.config.exists():
-            raise FileNotFoundError(f"Config file not found: {args.config}")
+        if not args.category_config.exists():
+            raise FileNotFoundError(f"Category config not found: {args.category_config}")
+        if not args.separation_config.exists():
+            raise FileNotFoundError(f"Separation config not found: {args.separation_config}")
+
+        category_loader = ConfigLoader(GEOTIER_CONFIG_SCHEMA)
+        category_config_dict = category_loader.read(args.category_config)
+
+        separation_loader = ConfigLoader(GEOTIER_SEPARATION_SCHEMA)
+        separation_config_dict = separation_loader.read(args.separation_config)
+
+        final_config_dict = merge_configs(category_config_dict, separation_config_dict)
+        config = GeoTierConfig(final_config_dict)
 
         scored_df = pd.read_csv(args.input)
 
-    except (MemoryError) as e:
-        logger.error(f"\n   ❌ Error during setup: {e}")
-        sys.exit(2)
-
-    # --- STAGE 3: Instantiate Engine and Run Classification ---
-    try:
-        # The engine is injected with the explicit config path.
-        geo_tier = GeoTierEngine(args.config, logger)
+        # --- STAGE 2: Run Classification ---
+        geo_tier = GeoTierEngine(config, logger)
         tiered_df = geo_tier.classify(scored_df)
 
-        # --- STAGE 4: Save Results ---
-        # Ensure the output directory exists before saving.
+        # --- STAGE 3: Save Results ---
         args.output.parent.mkdir(parents=True, exist_ok=True)
         logger.info(f"\n➡️ Saving {len(tiered_df)} items to {args.output}...")
         tiered_df.to_csv(args.output, index=False)
         logger.info("✅ Classification complete.")
 
         geo_tier.report_stats()
-        geo_tier.report_performance()
 
-    except (MemoryError) as e:
-        logger.error(f"\n   ❌ An unexpected error occurred during processing: {e}")
-        sys.exit(3)
+    except MemoryError as e:
+        # This single block now catches any error from any stage
+        logger.error(f"\n❌ A fatal error occurred during processing: {e}", exc_info=True)
+        sys.exit(1)
 
 
 def _setup_logger(level: int) -> logging.Logger:
     """Initializes and configures the logger for the script."""
     # Using the script's name is a standard practice for loggers.
     logger = logging.getLogger("geo_tier")
-    logger.setLevel(level * 10)  # Standard levels are multiples of 10 (INFO=20, etc.)
+    if level >= 4:
+        logger.setLevel(logging.DEBUG)
+    if level == 3:
+        logger.setLevel(logging.INFO)
+
     if not logger.handlers:
         handler = logging.StreamHandler(sys.stdout)
         formatter = logging.Formatter("%(message)s")

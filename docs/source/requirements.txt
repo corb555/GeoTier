@@ -1,0 +1,11 @@
+# docs/requirements.txt
+
+# Use the furo theme for a clean, modern look
+furo
+
+# Sphinx is the core documentation generator
+sphinx
+
+# If your docs need to import your code to build the API reference:
+# The "." means "install the package from the parent directory"
+.

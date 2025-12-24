@@ -1,0 +1,35 @@
+# .pre-commit-config.yaml
+
+ci:
+  autoupdate_commit_msg: 'chore: update pre-commit hooks'
+
+# This section defines which collections of hooks to use.
+repos:
+  # Standard, essential hooks for file health
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace   # Trims trailing whitespace
+      - id: end-of-file-fixer      # Ensures files end in a newline
+      - id: check-yaml             # Checks YAML files for parseable syntax
+      - id: check-added-large-files # Prevents accidentally committing large files
+
+  # Ruff: The all-in-one linter, formatter, and code quality tool
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.4.4
+    hooks:
+      # This hook runs the linter and automatically fixes what it can.
+      - id: ruff
+        args: [ --fix, --exit-non-zero-on-fix ]
+      # This hook runs the formatter.
+      - id: ruff-format
+
+  # MyPy: The static type checker
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.10.0
+    hooks:
+      - id: mypy
+        # Pass configuration from pyproject.toml to the mypy hook
+        args: [ --config-file=pyproject.toml ]
+        # It's good practice to tell mypy where your code lives
+        files: ^src/

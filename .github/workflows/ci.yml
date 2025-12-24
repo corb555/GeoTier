@@ -1,0 +1,67 @@
+# .github/workflows/ci.yml
+
+name: "CI & Tests"
+
+# --- 1. When to Run the Workflow ---
+# This workflow runs on pushes or pull requests to the main/master branch.
+# It also allows you to run it manually from the GitHub Actions tab.
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# --- 2. The Jobs to Run ---
+jobs:
+  build-and-test:
+    # --- 3. The Environments to Run On ---
+    # This matrix strategy runs the job on multiple combinations
+    # of operating systems and Python versions.
+    strategy:
+      fail-fast: false # Don't cancel all jobs if one fails
+      matrix:
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
+        python-version: [ "3.10", "3.11", "3.12" ]
+
+    runs-on: ${{ matrix.os }} # Use the OS from the matrix
+
+    # --- 4. The Steps for Each Job ---
+    steps:
+      # Step A: Get the code from your repository
+      - name: "Checkout code"
+        uses: actions/checkout@v4
+
+      # Step B: Set up the specific Python version for this job
+      - name: "Set up Python ${{ matrix.python-version }}"
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: 'pip' # Cache pip dependencies to speed up future runs
+
+      # Step C: Install your project's dependencies
+      - name: "Install dependencies"
+        run: |
+          python -m pip install --upgrade pip
+          # This command installs the project itself in editable mode,
+          # along with all its dependencies defined in pyproject.toml
+          pip install -e .[test]
+
+      # Step D: Run your linter (Ruff)
+      - name: "Lint with Ruff"
+        run: |
+          ruff check .
+
+      # Step E: Run your type checker (MyPy)
+      - name: "Type check with MyPy"
+        run: |
+          mypy .
+
+      # Step F: Run your tests (pytest)
+      - name: "Run tests with pytest"
+        run: |
+          pytest
