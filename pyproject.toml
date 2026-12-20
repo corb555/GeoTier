@@ -10,7 +10,7 @@ authors = [{ name = "corb" }]
 readme = "readme.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
-version = "1.5"
+version = "1.6.0"
 
 dependencies = [
     "pandas~=2.2.3",
