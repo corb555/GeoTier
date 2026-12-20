@@ -89,6 +89,9 @@ class GeoTierEngine:
         self.gdf: gpd.GeoDataFrame = None
         self.gdf_ignored: gpd.GeoDataFrame = None
         self.stats: list[dict[str, Any]] = []
+        # Separate assignment state from rank values: default_tier_id may be a valid tier.
+        self._placed = pd.Series(dtype=bool)
+        self._raw_assigned = pd.Series(dtype=bool)
         self.idx = 0
         self.score_thresholds: dict[str, float] = {}
         # Convert to a set for fast lookups
@@ -97,6 +100,12 @@ class GeoTierEngine:
 
     def classify(self, scored_dataframe: pd.DataFrame) -> pd.DataFrame:
         """Executes the tiering and (optional) spatial decluttering pipeline."""
+        self.stats = []
+        self.score_thresholds = {}
+        self._placed = pd.Series(dtype=bool)
+        self._raw_assigned = pd.Series(dtype=bool)
+        self.input_rows = len(scored_dataframe)
+        self.invalid_coordinate_rows = 0
         self._prepare_data(scored_dataframe)
 
         # This always runs, populating the raw score-based tier column
@@ -126,6 +135,7 @@ class GeoTierEngine:
             if not self.gdf.empty:
                 self.gdf[self.config.output_tier_column] = self.gdf[
                     self.config.output_raw_tier_column]
+                self._placed = self._raw_assigned.copy()
 
         return self._finalize_results()
 
@@ -156,12 +166,7 @@ class GeoTierEngine:
                 invalid_rows_df = scored_dataframe[~valid_coords_mask]
                 num_invalid = len(invalid_rows_df)
 
-                # Log the summary warning
-                self.logger.warning(
-                    f"   - ⚠️  Found {num_invalid} rows with invalid coordinates. These rows will be removed."
-                    )
-
-                if self.debug_ids:
+                """                if self.debug_ids:
                     invalid_ids = set(invalid_rows_df[id_col])
                     debug_ids_in_invalid = self.debug_ids.intersection(invalid_ids)
                     if debug_ids_in_invalid:
@@ -178,15 +183,16 @@ class GeoTierEngine:
                                         col in invalid_rows_df.columns]
                 sample_str = invalid_rows_df.head(100)[existing_log_columns].to_string(index=False)
                 indented_sample = "\n".join([f"       {line}" for line in sample_str.split('\n')])
-                self.logger.warning(indented_sample)
-                self.logger.warning("     ------------------------------")
+                #self.logger.warning(indented_sample)
+                self.logger.warning("     ------------------------------")"""
         else:
             valid_coords_mask = pd.Series(True, index=scored_dataframe.index)
 
         clean_df = scored_dataframe[valid_coords_mask].copy()
+        self.invalid_coordinate_rows = initial_rows - len(clean_df)
         if len(clean_df) < initial_rows:
             self.logger.warning(
-            f"   - ⚠️  Removed {initial_rows - len(clean_df)} rows due to invalid coordinates."
+            f"   - ⚠️  Removed {initial_rows - len(clean_df)} of {initial_rows} rows due to invalid coordinates."
             )
 
         if self.config.get('spatial_separation', True):
@@ -197,9 +203,15 @@ class GeoTierEngine:
         else:
             gdf_proj = clean_df.copy()
 
-        meaningful_mask = gdf_proj[self.config.score_column] > self.config.ignore_scores_below
+        scores = pd.to_numeric(gdf_proj[self.config.score_column], errors="coerce")
+        if not np.isfinite(scores.to_numpy(dtype=float)).all():
+            raise ValueError("GeoTiers input contains missing or non-finite scores")
+        meaningful_mask = scores > self.config.ignore_scores_below
         self.gdf = gdf_proj[meaningful_mask].copy()
         self.gdf_ignored = gdf_proj[~meaningful_mask].copy()
+        # State remains private to the engine, not an extra output CSV field.
+        self._placed = pd.Series(False, index=self.gdf.index, dtype=bool)
+        self._raw_assigned = pd.Series(False, index=self.gdf.index, dtype=bool)
         if not self.gdf_ignored.empty:
             self.logger.info(
                 f"   - Skipping {len(self.gdf_ignored)} items with scores <= {self.config.ignore_scores_below}."
@@ -222,7 +234,8 @@ class GeoTierEngine:
                         f"   - ⚠️ DEBUG SKIPPED: ID column '{id_col}' not found in ignored items dataframe."
                         )
 
-        if self.debug_ids:
+        #if self.debug_ids:
+        if True:
             all_processed_ids = set()
 
             if not self.gdf.empty:
@@ -238,32 +251,67 @@ class GeoTierEngine:
 
             if debug_ids_not_found:
                 self.logger.warning(
-                    f"   - ⚠️ DEBUG: The following debug IDs were not found in the dataset at all: "
+                    f"   - The following debug IDs were not found in the dataset: "
                     f"{list(debug_ids_not_found)}"
                     )
-                if not self.gdf.empty:
-                    self.gdf.sort_values(by=self.config.score_column, ascending=False, inplace=True)
-                    self.gdf[self.config.output_tier_column] = self.default_tier_id
-                    if self.config.output_raw_tier_column:
-                        self.gdf[self.config.output_raw_tier_column] = self.default_tier_id
 
-                    # Restore the pre-calculation of all score thresholds one time.
-                    self.logger.info("   - Pre-calculating all score thresholds...")
-                    if self.method == 'percentile':
-                        all_scores = self.gdf[self.config.score_column].values
-                        for tier in self.config.tiers:
-                            tier_id = tier['tier_id']
-                            percentile = tier['minimum']
-                            score_at_percentile = np.percentile(all_scores, percentile)
-                            self.score_thresholds[tier_id] = score_at_percentile
-                            self.logger.debug(
+            if not self.gdf.empty:
+                self.gdf.sort_values(by=self.config.score_column, ascending=False, inplace=True)
+                self._placed = self._placed.reindex(self.gdf.index)
+                self._raw_assigned = self._raw_assigned.reindex(self.gdf.index)
+                self.gdf[self.config.output_tier_column] = self.default_tier_id
+                if self.config.output_raw_tier_column:
+                    self.gdf[self.config.output_raw_tier_column] = self.default_tier_id
+
+                # Restore the pre-calculation of all score thresholds one time.
+                self.logger.debug(f"   - Pre-calculating all score thresholds... Method={self.method}")
+                if self.method == 'percentile':
+                    all_scores = self.gdf[self.config.score_column].to_numpy()
+                    self.gdf['percentile'] = self._inverse_percentiles(all_scores)
+                    for tier in self.config.tiers:
+                        tier_id = tier['tier_id']
+                        percentile = tier['minimum']
+                        score_at_percentile = np.percentile(all_scores, percentile)
+                        self.score_thresholds[tier_id] = score_at_percentile
+                        self.logger.debug(
+
                                 f"     - Tier {tier_id} ({percentile}%): min score = {score_at_percentile:.2f}"
-                                )
-                    else:  # 'score' method
-                        for tier in self.config.tiers:
-                            self.score_thresholds[tier['tier_id']] = tier['minimum']
+                            )
+                else:  # 'score' method
+                    for tier in self.config.tiers:
+                        self.score_thresholds[tier['tier_id']] = tier['minimum']
+            else:
+                print("⚠️ WARNING empty gdf")
 
-                self.logger.info("  ✅ Data preparation complete.")
+            self.logger.info("  ✅ Data preparation complete.")
+
+    @staticmethod
+    def _inverse_percentiles(scores: np.ndarray) -> np.ndarray:
+        """Invert NumPy's linear score quantiles for observed scores.
+
+        NumPy's default ``np.percentile`` uses positions ``(n - 1) * p / 100``
+        in ascending score order, with linear interpolation between positions.
+        An observed score therefore maps to its final occurrence's position.
+        For ties, use the **highest** matching percentile: this preserves the
+        classification boundary ``score >= np.percentile(scores, p)`` as
+        ``percentile >= p`` for all percentile thresholds (0 through 100).
+        A singleton has percentile 100. Ignored scores are not included here.
+
+        Args:
+            scores: Finite eligible scores used to compute tier thresholds.
+
+        Returns:
+            Percentiles in [0, 100], in the same order as ``scores``.
+        """
+        if not len(scores):
+            return np.empty(0, dtype=float)
+        if not np.isfinite(scores).all():
+            raise ValueError("Cannot calculate percentiles from non-finite eligible scores")
+        unique, counts = np.unique(scores, return_counts=True)
+        if len(scores) == 1:
+            return np.full(1, 100.0)
+        positions = np.cumsum(counts) - 1
+        return 100.0 * positions[np.searchsorted(unique, scores)] / (len(scores) - 1)
 
     def _process_placement_tier(self, tier_rules: dict[str, Any], spatial_index) -> None:
         """
@@ -275,20 +323,29 @@ class GeoTierEngine:
         score_threshold = self.score_thresholds[tier_id]
         id_col = self.config.id_column
 
-        unassigned_mask = (self.gdf[self.config.output_tier_column] == self.default_tier_id)
+        unassigned_mask = ~self._placed
         score_mask = (self.gdf[self.config.score_column] >= score_threshold)
         tier_candidates = self.gdf[unassigned_mask & score_mask]
 
         num_initial_candidates = len(tier_candidates)
         log_threshold = tier_rules['minimum']
         suffix = "%" if self.method == 'percentile' else " (score)"
-        self.logger.info(
-            f"➡️Tier {tier_id}, Min: {log_threshold}{suffix}, Sep: {separation_m}m, Eligible Unplaced: "
-            f"{num_initial_candidates}"
-            )
+        #self.logger.info(
+        #    f"➡️Tier {tier_id}, Min: {log_threshold}{suffix}, Sep: {separation_m}m, Candidates: "
+        #    f"{num_initial_candidates}"
+        #    )
 
         if tier_candidates.empty:
+            self.stats.append({"Tier": tier_id, "Separation (m)": separation_m,
+                               "Candidates": 0, "Conflict": 0})
             return
+
+        # --- Validate column name ---
+        if id_col not in tier_candidates.columns:
+            raise ValueError(
+                f"⚠️ Warning: ID column '{id_col}' not found in input CSV. Update tiers config"
+                f"Available columns: {list(tier_candidates.columns)}"
+            )
 
         # Perform spatial decluttering
         successful_indices = []
@@ -316,13 +373,14 @@ class GeoTierEngine:
         # Assign the final placement tier
         if successful_indices:
             self.gdf.loc[successful_indices, self.config.output_tier_column] = tier_id
+            self._placed.loc[successful_indices] = True
 
         # Statistics collection
         num_placed = len(successful_indices)
         self.stats.append(
             {
                 "Tier": tier_id, "Separation (m)": separation_m,
-                "Candidates": num_initial_candidates, "Placed": num_placed,
+                "Candidates": num_initial_candidates,
                 "Conflict": num_initial_candidates - num_placed,
             }
         )
@@ -348,7 +406,7 @@ class GeoTierEngine:
             tier_id = tier_rules['tier_id']
             score_threshold = self.score_thresholds[tier_id]
 
-            unassigned_mask = (self.gdf[raw_tier_col] == self.default_tier_id)
+            unassigned_mask = ~self._raw_assigned
             score_mask = (self.gdf[self.config.score_column] >= score_threshold)
             eligible_mask = unassigned_mask & score_mask
 
@@ -363,8 +421,8 @@ class GeoTierEngine:
                         )
 
             self.gdf.loc[eligible_mask, raw_tier_col] = tier_id
+            self._raw_assigned.loc[eligible_mask] = True
 
-        self.logger.info("     - Preliminary Score tiers assigned.")
 
     def _finalize_results(self) -> pd.DataFrame:
         output_tier_col = self.config.output_tier_column
@@ -375,6 +433,18 @@ class GeoTierEngine:
             self.gdf_ignored[output_tier_col] = self.default_tier_id
             if raw_tier_col:
                 self.gdf_ignored[raw_tier_col] = self.default_tier_id
+            if self.method == 'percentile':
+                # Ignored rows did not participate in the percentile population.
+                self.gdf_ignored['percentile'] = np.nan
+
+        if self.method == 'percentile' and 'percentile' not in self.gdf.columns:
+            # Preserve the output schema when every row was ignored or input is empty.
+            self.gdf['percentile'] = pd.Series(dtype=float)
+
+        # An entirely empty input still has the configured output columns.
+        for column in (output_tier_col, raw_tier_col):
+            if column and column not in self.gdf.columns:
+                self.gdf[column] = pd.Series(dtype=int)
 
         # Combine scorable and ignored dataframes
         final_scorable_df = self.gdf.drop(columns=['geometry'], errors='ignore')
@@ -419,6 +489,91 @@ class GeoTierEngine:
 
         return sorted_tiers
 
+    def build_statistics(self) -> dict[str, Any]:
+        """Build JSON-safe diagnostics for the latest classification.
+
+        Returns:
+            Structured run metrics, including population counts, score distribution,
+            per-tier before/after counts, and spatial demotion statistics.
+        """
+        raw_col = self.config.output_raw_tier_column
+        final_col = self.config.output_tier_column
+        score_col = self.config.score_column
+        eligible = self.gdf
+        raw = eligible[raw_col] if raw_col in eligible else pd.Series(dtype=int)
+        final = eligible[final_col] if final_col in eligible else pd.Series(dtype=int)
+        scores = eligible[score_col] if score_col in eligible else pd.Series(dtype=float)
+        demoted = (self._placed & self._raw_assigned & final.gt(raw)) if len(eligible) else pd.Series(dtype=bool)
+        depth = final[demoted] - raw[demoted] if len(eligible) else pd.Series(dtype=int)
+        event_lookup = {int(row["Tier"]): row for row in self.stats}
+
+        by_tier = []
+        for tier in sorted(self.config.tiers, key=lambda rule: rule["tier_id"]):
+            tier_id = int(tier["tier_id"])
+            event = event_lookup.get(tier_id, {})
+            candidates = int(event.get("Candidates", 0))
+            conflicts = int(event.get("Conflict", 0))
+            by_tier.append({
+                "tier_id": tier_id,
+                "minimum": float(tier["minimum"]),
+                "score_threshold": float(self.score_thresholds[tier_id]) if tier_id in self.score_thresholds else None,
+                "separation_m": float(tier.get("separation", 0)),
+                "initial_count": int((self._raw_assigned & raw.eq(tier_id)).sum()),
+                "final_count": int((self._placed & final.eq(tier_id)).sum()),
+                "candidate_evaluations": candidates,
+                "conflict_events": conflicts,
+                "placed_evaluations": candidates - conflicts,
+                "placement_pct": round(100 * (candidates - conflicts) / candidates, 2) if candidates else None,
+            })
+        placed_count = int(self._placed.sum())
+        unplaced_count = int((~self._placed).sum())
+        if placed_count + unplaced_count != len(eligible):
+            raise RuntimeError("GeoTier placement accounting does not reconcile with eligible population")
+        if self.config.get("spatial_separation", True):
+            event_placements = sum(
+                int(row["Candidates"]) - int(row["Conflict"]) for row in self.stats
+            )
+            if event_placements != placed_count:
+                raise RuntimeError(
+                    f"GeoTier placement event mismatch: {event_placements} successful "
+                    f"events versus {placed_count} placed items"
+                )
+        distribution = None
+        if not scores.empty:
+            distribution = {
+                "min": float(scores.min()), "mean": float(scores.mean()),
+                "median": float(scores.median()), "max": float(scores.max()),
+                "std": float(scores.std(ddof=0)),
+                "percentiles": {str(q): float(np.percentile(scores.to_numpy(), q))
+                                for q in (1, 10, 25, 50, 75, 90, 99)},
+            }
+        return {
+            "schema_version": 1,
+            "config_type": "GeoTierConfig",
+            "description": self.config.general.get("desc", ""),
+            "classification": self.method,
+            "spatial_separation": bool(self.config.get("spatial_separation", True)),
+            "ignore_scores_below": float(self.config.ignore_scores_below),
+            "counts": {
+                "input": int(self.input_rows),
+                "invalid_coordinates_removed": int(self.invalid_coordinate_rows),
+                "ignored_below_threshold": int(len(self.gdf_ignored)),
+                "eligible": int(len(eligible)),
+                "output": int(len(eligible) + len(self.gdf_ignored)),
+                "unique_spatially_demoted": int(demoted.sum()),
+                "successfully_placed": placed_count,
+                "conflict_events": sum(int(row["Conflict"]) for row in self.stats),
+                "unplaced_eligible": unplaced_count,
+            },
+            "score_distribution": distribution,
+            "demotion": {
+                "mean_rank_delta": float(depth.mean()) if not depth.empty else 0.0,
+                "max_rank_delta": int(depth.max()) if not depth.empty else 0,
+                "rank_delta_distribution": {str(int(k)): int(v) for k, v in depth.value_counts().sort_index().items()},
+            },
+            "tiers": by_tier,
+        }
+
     def report_stats(self) -> None:
         """Prints formatted summary tables of the classification statistics."""
         if not self.stats:
@@ -430,28 +585,31 @@ class GeoTierEngine:
         stats_df = pd.DataFrame(self.stats)
 
         # --- GIS STATS TABLE ---
-        self.logger.info("\n\n  Summary  ")
         gis_df = stats_df.copy()
 
         # 1. Calculate the raw float percentage
-        gis_df['Placed_Pct_Val'] = (gis_df['Placed'] / gis_df['Candidates'].replace(0, 1) * 100)
+        gis_df['Placed_Pct_Val'] = 100.0 - (gis_df['Conflict'] / gis_df['Candidates'].replace(0, 1) * 100)
 
         # 2. Generate the warning flag column using numpy
         # We use a space ' ' as the column name so the header is invisible in the log
-        gis_df[' '] = np.where(gis_df['Placed_Pct_Val'] < 70, '⚠️', '')
+        gis_df[' '] = np.where(gis_df['Placed_Pct_Val'] < 60, '⚠️', '')
 
-        gis_report_cols = ["Tier", "Separation (m)", "Candidates", "Placed", "Conflict", "Placed %",
-            " "]
+        # RENAME the column to be shorter
+        gis_df.rename(columns={'Separation (m)': 'Sep (m)'}, inplace=True)
+
+        # Update your column list to match the new name
+        gis_report_cols = ["Tier", "Sep (m)", "Candidates", "Conflict", "Placed %", " "]
 
         # 3. Format columns for display
         gis_df['Placed %'] = gis_df['Placed_Pct_Val'].map('{:.1f}%'.format)
 
         gis_df_to_print = gis_df[gis_report_cols].copy()
 
-        # Fixed a bug from the original file where Separation (m) was formatted with a % sign
-        gis_df_to_print['Separation (m)'] = gis_df_to_print['Separation (m)'].map('{:.1f}'.format)
+        # Update the map reference to the new name
+        gis_df_to_print['Sep (m)'] = gis_df_to_print['Sep (m)'].map('{:.1f}'.format)
 
-        self.logger.info(gis_df_to_print.to_string(index=False))
+        output_string = gis_df_to_print.to_csv(sep='\t', index=False)
+        self.logger.info("\n" + output_string)
 
     def report_performance(self) -> None:
         """Prints formatted summary tables of the classification statistics."""

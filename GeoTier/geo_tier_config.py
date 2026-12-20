@@ -10,43 +10,49 @@ from pathlib import Path
 from typing import Any
 
 from YMLEditor.yaml_reader import ConfigLoader
+from GeoTier.schema import GEOTIER_CONFIG_SCHEMA
 
 # --- Schema for the per-category config (e.g., peaks_tier.yml) ---
-CATEGORY_TIER_SCHEMA = {
+"""zzCATEGORY_TIER_SCHEMA = {
     'type': 'dict', 'required': True, 'schema': {
         'tier_id': {'type': 'integer', 'required': True},
         'minimum': {'type': 'number', 'required': True},
     }
 }
 
-GEOTIER_CONFIG_SCHEMA = {
-    'config_type': {'type': 'string', 'required': True, 'allowed': ["GeoTierConfig"]},
-    'id_column': {'type': 'string', 'required': True},
-    'score_column': {'type': 'string', 'required': True}, 'classification': {
-        'type': 'string', 'required': False, 'default': 'percentile',
-        'allowed': ['percentile', 'score']
-    }, 'output_tier_column': {'type': 'string', 'required': True},
-    'output_raw_tier_column': {'type': 'string', 'required': True},
-    'spatial_separation': {'type': 'boolean', 'required': False, 'default': True},
-    'default_tier_id': {'type': 'integer', 'required': False, 'default': 0},
-    'ignore_scores_below': {'type': 'float', 'required': False, 'default': 0.0},
-    'approximate_distance': {'type': 'boolean', 'required': False, 'default': False},
-    'density_modifier': {'type': 'float', 'required': False, 'default': 1.0},
-    'tiers': {'type': 'list', 'required': True, 'schema': CATEGORY_TIER_SCHEMA},
+zzGEOTIER_GENERAL_SCHEMA = {
+    "desc": {"type": "string", "required": False},
+    "id_column": {"type": "string", "required": True},
+    "score_column": {"type": "string", "required": True},
+    "classification": {"type": "string", "required": False, "default": "percentile",
+                       "allowed": ["percentile", "score"]},
+    "output_tier_column": {"type": "string", "required": True},
+    "output_raw_tier_column": {"type": "string", "required": True},
+    "spatial_separation": {"type": "boolean", "required": False, "default": True},
+    "default_tier_id": {"type": "integer", "required": False, "default": 0},
+    "ignore_scores_below": {"type": "number", "required": False, "default": 0.0},
+    "approximate_distance": {"type": "boolean", "required": False, "default": False},
+    "density_modifier": {"type": "number", "required": False, "default": 1.0, "min": 0.000000001},
+}
+
+zzGEOTIER_CONFIG_SCHEMA = {
+    "config_type": {"type": "string", "required": True, "allowed": ["GeoTierConfig"]},
+    "general": {"type": "dict", "required": True, "schema": GEOTIER_GENERAL_SCHEMA},
+    "tiers": {"type": "list", "required": True, "schema": CATEGORY_TIER_SCHEMA},
 }
 
 # --- Schema for the central separation config (tier_separation.yml) ---
-SEPARATION_TIER_SCHEMA = {
+zzSEPARATION_TIER_SCHEMA = {
     'type': 'dict', 'required': True, 'schema': {
         'tier_id': {'type': 'integer', 'required': True},
         'separation': {'type': 'number', 'required': True, 'min': 0},
     }
 }
 
-GEOTIER_SEPARATION_SCHEMA = {
+zzGEOTIER_SEPARATION_SCHEMA = {
     'config_type': {'type': 'string', 'required': True, 'allowed': ["GeoTierSeparation"]},
     'tiers': {'type': 'list', 'required': True, 'schema': SEPARATION_TIER_SCHEMA},
-}
+}"""
 
 
 def merge_configs(category_config: dict, separation_config: dict) -> dict:
@@ -76,7 +82,9 @@ def merge_configs(category_config: dict, separation_config: dict) -> dict:
                 f"range defined in the separation config ({sep_min_tier}-{sep_max_tier})."
             )
 
-    density_modifier = category_config.get('density_modifier', 1.0)
+    density_modifier = category_config['general'].get('density_modifier', 1.0)
+    if density_modifier <= 0:
+        raise ValueError('general.density_modifier must be positive')
     final_tiers = []
 
     for tier in category_config['tiers']:
@@ -114,7 +122,6 @@ def merge_configs(category_config: dict, separation_config: dict) -> dict:
     merged_config_dict = category_config.copy()
     merged_config_dict['tiers'] = final_tiers
 
-    logger.info("   - ✅ Configurations successfully merged.")
     return merged_config_dict
 
 
@@ -134,17 +141,19 @@ class GeoTierConfig:
         """
         if name in self._data:
             return self._data[name]
+        if name in self._data["general"]:
+            return self._data["general"][name]
         raise AttributeError(f"Configuration has no attribute '{name}'")
 
     def get(self, key: str, default: Any = None) -> Any:
         """Provides dictionary-style .get() access with a default value."""
-        return self._data.get(key, default)
+        return self._data.get(key, self._data["general"].get(key, default))
 
     @classmethod
     def from_yaml(cls, path: Path) -> "GeoTierConfig":
         """
         Loads and validates the configuration from a YAML file.
         """
-        loader = ConfigLoader(GEOTIER_SCHEMA)
+        loader = ConfigLoader(GEOTIER_CONFIG_SCHEMA)
         config_dict = loader.read(path)
         return cls(config_dict)

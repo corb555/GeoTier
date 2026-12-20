@@ -1,0 +1,32 @@
+{
+  "package": "GeoTier",
+  "documentation": {
+    "demo_tier_statistics": "Launch an isolated TierStatisticsPanel for UI dogfooding.",
+    "demo_tier_statistics.main": "Open a standalone window containing the tier statistics panel.",
+    "geo_tier": "Places scored items into tiers.\n\nThis  acts as the main entry point for the `Geo_tier` tool. It handles command-line arguments, loads the data and configuration, and coordinates the `GeoTierEngine` to produce the final tiered output.",
+    "geo_tier.main": "Orchestration layer: Handles I/O, config, and calls the engine.",
+    "geo_tier_config": "Handles the loading and validation of the geo tier YAML configuration.\n\nThis module provides a flexible GeoTierConfig class that holds validated configuration settings, making them accessible via object attributes. The structure is defined by a single schema, ensuring there is a single source of truth.",
+    "geo_tier_config.GeoTierConfig": "A flexible container for validated configuration settings.",
+    "geo_tier_config.GeoTierConfig.from_yaml": "Loads and validates the configuration from a YAML file.",
+    "geo_tier_config.GeoTierConfig.get": "Provides dictionary-style .get() access with a default value.",
+    "geo_tier_config.merge_configs": "Merges a category-specific config with a central separation config.\n\nThis function is the core of the configuration logic. It builds a final, unified tier list by calculating and injecting the correct separation distance for each tier, including interpolation for intermediate tiers.",
+    "geo_tier_engine": "Provides the core logic for tiering and spatial decluttering.\n\nThis module contains the `GeoTierEngine`, which is responsible for assigning each scored item to a final output tier. Its goal is to produce a \"map-ready\" set of tiers that are both thematically coherent and spatially decluttered, ensuring that a map shows the most important items without visual overlap at appropriate zoom levels.\n\n### The Greedy Placement Algorithm\n\nThe engine uses a **greedy, iterative, top-down algorithm**. The core principle is that **once an item is placed in a tier, it cannot be displaced by a lower-scoring item.** This guarantees that the most important features are always preserved on the map.\n\nThis greedy approach  produces a correct and stable result because of two fundamental preconditions:\n\n1.  **Data is Processed by Score Order:** The  dataset is sorted by the importance\n    score  at the beginning of the process.\n2.  **Tiers are processed from Most Restrictive to Least :** The engine\n    sorts the tiers to ensure the most restrictive (highest score\n    threshold, largest separation) are processed first.\n\nThe process for each tier follows a pipeline:\n\nPreparation\n1.  **Data Preparation:** Input data is loaded, projected to a meter-based CRS\n    (e.g., World Mercator) for  distance calculations, and sorted by\n    score.\n2. **Tier Preparation:** Tiers are sorted from Most Restrictive to Least\n\nProcessing\n1.  **Threshold Check:** The engine identifies unassigned items meeting\n    the current tier's score rules.\n2.  **Separation Check:** Candidates are checked against the spatial index of\n    already placed items. If the candidate is not too close to an already placed item\n    it's added to the spatial index and assigned the tier ID, otherwise it simply\n    remains in the unassigned list.\n3.  The process repeats for the next tier.\n\nTo make this process computationally efficient, the engine uses an R-tree for fast spatial queries.",
+    "geo_tier_engine.GeoTierEngine": "Applies score based and spatial tiering to a scored dataset.\n\nThis is the primary service class for the GeoTier library. It orchestrates the entire workflow of transforming a  list of scored points into a map-ready dataset with two distinct tier assignments:\n\n*   An **`output_score_tier_column`**  based purely on score.\n*   An **`output_resolved_tier_column`** for visibility filtering, which\n    guarantees that all features within the same tier are separated by the configured distance.\n\nThe engine is configured via a `GeoTier Config` file and operates on a pandas DataFrame.",
+    "geo_tier_engine.GeoTierEngine.build_statistics": "Build JSON-safe diagnostics for the latest classification.",
+    "geo_tier_engine.GeoTierEngine.classify": "Executes the tiering and (optional) spatial decluttering pipeline.",
+    "geo_tier_engine.GeoTierEngine.report_performance": "Prints formatted summary tables of the classification statistics.",
+    "geo_tier_engine.GeoTierEngine.report_stats": "Prints formatted summary tables of the classification statistics.",
+    "schema": "Cerberus schemas and model configuration validation.",
+    "schema.reject_output_scaling": "Reject the retired final-score scaling configuration before schema loading.\n\nFeature-level ``scaler`` settings are valid and are not affected.",
+    "spatial_index.SpatialIndex": "A wrapper for an R-tree spatial index to manage point placement.",
+    "spatial_index.SpatialIndex.add_point": "Adds a point with its original ID to the spatial index.",
+    "spatial_index.SpatialIndex.is_within_distance": "Checks if a point is within a given distance of any existing point in the index.",
+    "tier_statistics_panel": "Standalone, progressively disclosed GeoTier statistics viewer for PySide6.\n\nThis widget is independent of ImportanceRank tabs, LiteBuild, and build execution. It consumes the JSON report generated by GeoTier and uses reusable Qt chart, table, and JSON-loading utilities.",
+    "tier_statistics_panel.CollapsibleSection": "Reusable header-controlled section whose content can expand/collapse.",
+    "tier_statistics_panel.TierStatisticsPanel": "Display a GeoTier JSON report with a concise overview and drill-down.",
+    "tier_statistics_panel.TierStatisticsPanel.clear": "Clear the report and show an empty-state message.",
+    "tier_statistics_panel.TierStatisticsPanel.load_statistics": "Load a report and show either its data or a readable error message.",
+    "tier_statistics_panel.TierStatisticsPanel.set_statistics": "Populate the panel from a validated in-memory GeoTier report.",
+    "tier_statistics_panel.validate_tier_report": "Validate required GeoTier JSON structure and return diagnostic warnings."
+  }
+}

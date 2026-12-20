@@ -10,7 +10,7 @@ authors = [{ name = "corb" }]
 readme = "readme.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
-version = "1.1"
+version = "1.5"
 
 dependencies = [
     "pandas~=2.2.3",
@@ -121,3 +121,48 @@ omit = ["*/__main__.py"]
 
 [tool.coverage.report]
 fail_under = 90
+
+
+[tool.griffe2md]
+# Docstring rendering
+docstring_style = "google"
+docstring_section_style = "table"
+
+# API signatures and identity
+show_signature = true
+show_signature_annotations = true
+show_object_full_path = true
+show_bases = true
+annotations_path = "brief"
+merge_init_into_class = true
+
+# Member selection
+show_submodules = true
+show_if_no_docstring = false
+inherited_members = false
+filters = [
+    "!^_",
+    "!^[A-Z][A-Z0-9_]+$",
+]
+
+# Organization
+members_order = "alphabetical"
+group_by_category = true
+summary = true
+heading_level = 2
+
+# Static analysis
+allow_inspection = false
+force_inspection = false
+load_external_modules = false
+
+[tool.geoframework_build_catalog]
+source-roots = ["GeoTier"]
+output = "GeoTier/resources/catalog.json"
+
+[tool.publish.jobs]
+Build-Help = "geoframework-build-catalog"
+Build-ApiDocs = "geoframework-build-api"
+
+[tool.geoframework_build_api]
+package = "GeoTier"

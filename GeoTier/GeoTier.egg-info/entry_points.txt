@@ -1,0 +1,2 @@
+[console_scripts]
+geotier = geo_tier:main

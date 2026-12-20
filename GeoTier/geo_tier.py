@@ -1,12 +1,15 @@
 # geo_tier.py
 """ Places scored items into tiers.
 
-This script acts as the main entry point for the `Geo_tier` tool.
+This  acts as the main entry point for the `Geo_tier` tool.
 It handles command-line arguments, loads the data and configuration,
 and coordinates the `GeoTierEngine` to produce the final tiered output.
 """
 
 import argparse
+import json
+import time
+from datetime import datetime, timezone
 import logging
 from pathlib import Path
 import sys
@@ -14,9 +17,12 @@ import sys
 import pandas as pd
 from YMLEditor.yaml_reader import ConfigLoader
 
-from GeoTier.geo_tier_config import (GeoTierConfig, GEOTIER_CONFIG_SCHEMA,
-                                     GEOTIER_SEPARATION_SCHEMA, merge_configs)
+from GeoTier.geo_tier_config import (GeoTierConfig, merge_configs)
+from GeoTier.schema import (GEOTIER_CONFIG_SCHEMA,GEOTIER_SEPARATION_SCHEMA)
 from GeoTier.geo_tier_engine import GeoTierEngine
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 def main() -> None:
@@ -33,16 +39,26 @@ def main() -> None:
         "--separation-config", type=Path, required=False, help="Path to central separation YAML."
         )
     parser.add_argument("--output", type=Path, required=True, help="Path to save tiered CSV.")
-    parser.add_argument("--log-level", type=int, default=4, help="Set log level.")
+    parser.add_argument("--stats-output", type=Path, default=None,
+                        help="JSON statistics output (default: <output stem>_stats.json).")
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Enable verbose debug logging.",
+    )
     args = parser.parse_args()
 
-    logger = _setup_logger(args.log_level)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(message)s",
+    )
 
-    logger.info("\n*️⃣ Geo Tier Configuration:")
-    logger.info(f"   - Input:             {args.input}")
-    logger.info(f"   - Category Config:   {args.category_config}")
-    logger.info(f"   - Separation Config: {args.separation_config}")
-    logger.info(f"   - Output:            {args.output}")
+    LOGGER.debug("Geo Tier configuration")
+    LOGGER.debug("input=%s", args.input)
+    LOGGER.debug("category_config=%s", args.category_config)
+    LOGGER.debug("separation_config=%s", args.separation_config)
+    LOGGER.debug("output=%s", args.output)
 
     try:
         # --- STAGE 1: Load and Merge Configurations ---
@@ -62,41 +78,55 @@ def main() -> None:
         final_config_dict = merge_configs(category_config_dict, separation_config_dict)
         config = GeoTierConfig(final_config_dict)
 
-        scored_df = pd.read_csv(args.input)
+        id_column = config.id_column
+        if not id_column:
+            raise ValueError(
+                f"GeoTier configuration '{args.category_config}' does not define 'id_column'."
+            )
+
+        scored_df = pd.read_csv(
+            args.input,
+            dtype={id_column: str},
+        )
+
+        if id_column not in scored_df.columns:
+            raise ValueError(
+                f"Configured id_column '{id_column}' was not found in input file "
+                f"'{args.input}'. Available columns: {list(scored_df.columns)}"
+                f"Verify config file: {args.category_config}"
+            )
 
         # --- STAGE 2: Run Classification ---
-        geo_tier = GeoTierEngine(config, logger)
+        start = time.perf_counter()
+        geo_tier = GeoTierEngine(config, LOGGER)
         tiered_df = geo_tier.classify(scored_df)
 
         # --- STAGE 3: Save Results ---
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        logger.info(f"\n➡️ Saving {len(tiered_df)} items to {args.output}...")
+        LOGGER.info("Saving %d items to %s", len(tiered_df), args.output)
         tiered_df.to_csv(args.output, index=False)
-        logger.info("✅ Classification complete.")
+        LOGGER.info("Tiering complete")
 
+        elapsed = time.perf_counter() - start
+        stats_output = args.stats_output or args.output.with_name(f"{args.output.stem}_stats.json")
+        stats_output.parent.mkdir(parents=True, exist_ok=True)
+        stats = geo_tier.build_statistics()
+        stats["build"] = {
+            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "duration_seconds": round(elapsed, 3),
+            "input_csv": str(args.input),
+            "output_csv": str(args.output),
+            "category_config": str(args.category_config),
+            "separation_config": str(args.separation_config),
+        }
+        stats_output.write_text(json.dumps(stats, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        LOGGER.info("Statistics saved to %s", stats_output)
         geo_tier.report_stats()
 
-    except MemoryError as e:
-        # This single block now catches any error from any stage
-        logger.error(f"\n❌ A fatal error occurred during processing: {e}", exc_info=True)
+    except Exception as exc:
+        LOGGER.exception("Geo tier processing failed: %s", exc)
         sys.exit(1)
 
-
-def _setup_logger(level: int) -> logging.Logger:
-    """Initializes and configures the logger for the script."""
-    # Using the script's name is a standard practice for loggers.
-    logger = logging.getLogger("geo_tier")
-    if level >= 4:
-        logger.setLevel(logging.DEBUG)
-    if level == 3:
-        logger.setLevel(logging.INFO)
-
-    if not logger.handlers:
-        handler = logging.StreamHandler(sys.stdout)
-        formatter = logging.Formatter("%(message)s")
-        handler.setFormatter(formatter)
-        logger.addHandler(handler)
-    return logger
 
 
 if __name__ == "__main__":
